@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="fr" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Les avis de la journée</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="google" content="notranslate">
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --line:#e2e0da; --text:#16181d; --muted:#5d6370; --accent:#e8501a; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--text); font-family: system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 22px 16px 60px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  .muted { color: var(--muted); font-size: .92rem; line-height: 1.45; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-bottom: 14px; }
+  #login { max-width: 380px; margin: 60px auto; }
+  input[type=password] { width:100%; font: inherit; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; margin: 10px 0; }
+  button { font: inherit; padding: 10px 16px; border: 0; border-radius: 10px; background: var(--text); color:#fff; cursor:pointer; }
+  button.alt { background: transparent; color: var(--text); border: 1px solid var(--line); padding: 8px 14px; }
+  .err { color:#b3261e; min-height:1.3em; font-size:.9rem; }
+  .top { display:flex; justify-content: space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom: 14px; }
+  .days { display:flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 16px; }
+  .day { padding: 9px 14px; border-radius: 99px; border: 1px solid var(--line); background:#fff; color: var(--text); cursor:pointer; font-size:.92rem; }
+  .day[aria-pressed="true"] { background: var(--text); color:#fff; border-color: var(--text); }
+  .summary { font-size: 1.05rem; margin-bottom: 14px; }
+  .summary b { font-size: 1.6rem; }
+  .slot { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin-bottom: 12px; }
+  .slot .h { display:flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .slot .t { font-size: 1.15rem; font-weight: 800; }
+  .slot .c { color: var(--muted); font-weight: 600; margin-left: 8px; }
+  .slot .avg { font-size: 1.7rem; font-weight: 800; }
+  .slot .avg small { font-size: .8rem; color: var(--muted); font-weight: 500; }
+  .row { display:grid; grid-template-columns: 150px 1fr 40px; gap: 10px; align-items:center; margin: 8px 0; font-size: .92rem; }
+  .track { height: 12px; background:#eceae4; border-radius: 6px; overflow:hidden; }
+  .fill { height: 100%; border-radius: 6px; }
+  .val { text-align:right; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .few { color: var(--muted); font-size: .88rem; margin: 8px 0 6px; background: #f3f2ee; border-radius: 10px; padding: 10px 12px; }
+  .pf { margin-top: 8px; font-size: .88rem; color: var(--muted); }
+  [hidden] { display:none !important; }
+  @media (max-width: 480px) { .row { grid-template-columns: 112px 1fr 36px; } }
+</style>
+</head>
+<body>
+<main>
+
+<div id="login" class="card">
+  <h1>Les avis de la journée</h1>
+  <p class="muted">Accès réservé à l'équipe de coachs.</p>
+  <input type="password" id="code" placeholder="Code d'accès" autocomplete="current-password">
+  <label class="muted"><input type="checkbox" id="rester"> Rester connecté sur cet appareil</label>
+  <p class="err" id="err"></p>
+  <button id="go">Voir les avis</button>
+</div>
+
+<div id="app" hidden>
+  <div class="top">
+    <div>
+      <h1>Les avis de la journée</h1>
+      <div class="muted" id="maj"></div>
+    </div>
+    <div><button class="alt" id="refresh">Actualiser</button> <button class="alt" id="quit">Quitter</button></div>
+  </div>
+
+  <div class="days" id="days" role="group" aria-label="Jour"></div>
+  <div class="summary" id="summary"></div>
+  <div id="slots"></div>
+
+  <p class="muted">Ces avis viennent de membres, de façon anonyme, pour améliorer le service que le club propose.
+  Ils portent sur le cours (accueil, coaching, ambiance, cadre et organisation), pas sur une personne ni sur le contenu de la séance.
+  Avec peu d'avis, une note reste un ressenti plus qu'une tendance : le nombre d'avis est toujours indiqué.
+  Tu vois les 7 derniers jours.</p>
+</div>
+
+</main>
+<script>
+// Même adresse /exec que dans index.html
+const ENDPOINT = "https://script.google.com/macros/s/AKfycbxqDYB0IAulC3sTPBEBnpk114X4pDcd0CRvDcjtapNTIJAA-j38NIseqKN2MHSWJyXX/exec";
+const MIN_AVIS = 3;
+const JOURS = ["dimanche","lundi","mardi","mercredi","jeudi","vendredi","samedi"];
+const CRITERES = [["Accueil et présence",4],["Coaching",5],["Ambiance",6],["Cadre et organisation",7]];
+
+let votes = [], code = "", timer = null, jourChoisi = "";
+const $ = (id) => document.getElementById(id);
+const f1 = (x) => x.toFixed(1).replace(".", ",");
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function lire(k) { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } }
+function ecrire(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) {} }
+function iso(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+
+function couleur(x) { // 2 -> rouge, 5 -> vert
+  const t = Math.max(0, Math.min(1, (x - 2) / 3));
+  return `hsl(${(8 + t * 112).toFixed(0)} 62% 46%)`;
+}
+
+async function charger() {
+  const r = await fetch(ENDPOINT + "?coach=" + encodeURIComponent(code), { cache: "no-store" });
+  const d = await r.json();
+  if (!d.ok) throw new Error("code");
+  votes = d.votes;
+  $("maj").textContent = "Mis à jour à " + new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+}
+
+async function connecter() {
+  $("err").textContent = "";
+  code = $("code").value.trim();
+  if (!code) return;
+  $("go").disabled = true;
+  try {
+    await charger();
+    ecrire("codeCoach", $("rester").checked ? code : "");
+    $("login").hidden = true; $("app").hidden = false;
+    if (!jourChoisi) jourChoisi = iso(new Date());
+    afficher();
+    clearInterval(timer); timer = setInterval(rafraichir, 60000);
+  } catch (e) {
+    $("err").textContent = e.message === "code" ? "Code incorrect." : "Impossible de joindre le service. Réessaie dans un instant.";
+  }
+  $("go").disabled = false;
+}
+async function rafraichir() { try { await charger(); afficher(); } catch (e) {} }
+
+function afficher() {
+  // Boutons des 7 derniers jours
+  const auj = new Date(), liste = [];
+  for (let i = 0; i < 7; i++) { const d = new Date(auj); d.setDate(auj.getDate() - i); liste.push(d); }
+  $("days").innerHTML = liste.map((d, i) => {
+    const k = iso(d);
+    const nom = i === 0 ? "Aujourd'hui" : i === 1 ? "Hier" : JOURS[d.getDay()].slice(0, 3) + ". " + String(d.getDate()).padStart(2, "0") + "/" + String(d.getMonth() + 1).padStart(2, "0");
+    return `<button class="day" data-j="${k}" aria-pressed="${k === jourChoisi}">${nom}</button>`;
+  }).join("");
+  document.querySelectorAll(".day").forEach((b) => b.addEventListener("click", () => { jourChoisi = b.dataset.j; afficher(); }));
+
+  const rows = votes.filter((v) => v[0] === jourChoisi);
+  if (!rows.length) {
+    $("summary").innerHTML = '<span class="muted">Pas encore d\'avis pour ce jour.</span>';
+    $("slots").innerHTML = ""; return;
+  }
+  const moy = (rs, i) => rs.reduce((a, v) => a + v[i], 0) / rs.length;
+  const glob = (rs) => rs.reduce((a, v) => a + (v[4] + v[5] + v[6] + v[7]) / 4, 0) / rs.length;
+  $("summary").innerHTML = `Moyenne de la journée : <b>${f1(glob(rows))}</b> / 5 <span class="muted">sur ${rows.length === 1 ? "un seul avis" : rows.length + " avis"}</span>`;
+
+  const g = {};
+  rows.forEach((v) => (g[v[2] + "|" + v[3]] = g[v[2] + "|" + v[3]] || []).push(v));
+  $("slots").innerHTML = Object.keys(g).sort().map((k) => {
+    const [h, cours] = k.split("|"), rs = g[k];
+    const tete = `<span class="t">${esc(h)}</span><span class="c">${esc(cours)}</span>`;
+    const cr = CRITERES.map(([nom, i]) => [nom, moy(rs, i)]);
+    const fort = cr.slice().sort((a, b) => b[1] - a[1])[0];
+    const lignes = cr.map(([nom, v]) =>
+      `<div class="row"><div>${esc(nom)}</div><div class="track"><div class="fill" style="width:${((v - 1) / 4 * 100).toFixed(1)}%;background:${couleur(v)}"></div></div><div class="val">${f1(v)}</div></div>`).join("");
+    return `<div class="slot"><div class="h"><div>${tete}</div><div class="avg">${f1(glob(rs))} <small>/ 5 · ${rs.length === 1 ? "1 seul avis" : rs.length + " avis"}</small></div></div>` +
+      (rs.length === 1 ? '<div class="few">Un seul avis pour ce créneau : à lire comme un ressenti, pas comme une tendance.</div>' : "") +
+      `${lignes}<div class="pf">Point fort : ${esc(fort[0])} (${f1(fort[1])})</div></div>`;
+  }).join("");
+}
+
+$("go").addEventListener("click", connecter);
+$("code").addEventListener("keydown", (e) => { if (e.key === "Enter") connecter(); });
+$("refresh").addEventListener("click", rafraichir);
+$("quit").addEventListener("click", () => { ecrire("codeCoach", ""); clearInterval(timer); location.reload(); });
+const memo = lire("codeCoach");
+if (memo) { $("code").value = memo; $("rester").checked = true; connecter(); }
+</script>
+</body>
+</html>
